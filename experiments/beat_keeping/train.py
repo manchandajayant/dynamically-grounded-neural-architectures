@@ -81,6 +81,20 @@ def save_checkpoint(path, model, head, seed, step):
     staging.replace(path)
 
 
+def train_step(model, head, optimizer, parameters, batch, *, update=True):
+    model.train()
+    optimizer.zero_grad(set_to_none=True)
+    wave, drive = model(batch.clicks, return_drive=True)
+    total, terms = combined_loss(wave, drive, batch, head)
+    norm = 0.0
+    if update:
+        total.backward()
+        norm = nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
+        optimizer.step()
+
+    return total.detach(), {key: v.detach() for key, v in terms.items()}, norm
+
+
 def train_seed(directory, seed, *, device, steps, batch_size, condition):
     directory.mkdir(parents=True, exist_ok=False)
     config = {
@@ -105,18 +119,10 @@ def train_seed(directory, seed, *, device, steps, batch_size, condition):
     with (directory / "history.csv").open("x", newline="") as log:
         for step in range(steps + 1):
             # Step zero records the initial model and consumes the original first draw.
-            model.train()
             batch = next(batches)
-            optimizer.zero_grad(set_to_none=True)
-            wave, drive = model(batch.clicks, return_drive=True)
-            total, terms = combined_loss(wave, drive, batch, head)
-            norm = 0.0
-            if step:
-                total.backward()
-                norm = nn.utils.clip_grad_norm_(
-                    parameters, 1.0, error_if_nonfinite=True
-                )
-                optimizer.step()
+            total, terms, norm = train_step(
+                model, head, optimizer, parameters, batch, update=step > 0
+            )
 
             if step % 25 == 0 or step in (1, 5, 10, steps):
                 scores = validate(model, validation, head)

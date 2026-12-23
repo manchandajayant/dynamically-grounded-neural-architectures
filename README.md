@@ -2,6 +2,8 @@
 
 Experiments on how recurrent networks learn and maintain rhythmic activity.
 
+[Read the research report (PDF)](papers/beat-keeping-research.pdf)
+
 | Experiment | Question |
 |---|---|
 | [Coupled oscillators](experiments/beat_keeping/) | Can 64 oscillators infer a beat from clicks alone and continue in silence? |

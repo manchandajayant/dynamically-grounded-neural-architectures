@@ -15,3 +15,7 @@ experiments/znn/results/
 experiments/znn/Explore.html
 experiments/znn/Comparison.png
 experiments/znn/SHA256SUMS
+
+# Only the published, inference-only pilot weights belong in source control.
+!experiments/beat_keeping/reference/seed4[123].pt
+.ruff_cache/

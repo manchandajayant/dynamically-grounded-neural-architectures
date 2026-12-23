@@ -1,8 +1,14 @@
-"""Vectorised training trials for the Zemlianova RNN."""
-import numpy as np
-
+"""512 x 2000 full-sequence training using the ZemlianovaRNN parameters and CUDA graphs."""
+import torch, math, time, numpy as np
+from zrnn.models import ZemlianovaRNN
+from zrnn.datasets import generate_stimuli
+torch.set_num_threads(1)
+torch.backends.cuda.matmul.allow_tf32=False
 PERIODS=[.500,.333,.250,.200,.166,.143,.125]
 B,T,N=512,2000,500
+def create(seed=41):
+    torch.manual_seed(seed)
+    return ZemlianovaRNN(2,N,1,.001,.01,.8).cuda()
 
 def samples(step,seed=41):
     # Vectorized version of generate_stimuli. All configured periods are whole ms.
@@ -21,3 +27,54 @@ def samples(step,seed=41):
     angle=(np.arange(T)[:,None]*.001-onset)*(2*np.pi/periods)
     y=np.where(on,.5+.5*np.cos(angle),0)
     return np.stack((stim,cue),-1).astype('f'),y.astype('f'),periods,onset
+
+class Engine:
+    def __init__(self,model):
+        self.m=model
+        self.a=model.dt/model.tau
+        self.W=torch.empty_like(model.w_hh)
+        self.sign=model.EI_mask[None,:]*model.zero_diag_mask.cuda()
+        self.drive=torch.empty(T,B,N,device='cuda')
+        self.r=torch.empty(T+1,B,N,device='cuda')
+        self.r[0].zero_()
+        self.x=torch.empty(T,B,2,device='cuda')
+        self.y=torch.empty(T,B,device='cuda')
+        self.v=model.w_ho
+        self.drive.zero_(); self.W.zero_()
+        self.g=torch.Generator('cuda')
+        self.forward_graph=self.capture(self.forward)
+    def capture(self,fn):
+        s=torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(s): fn()
+        torch.cuda.current_stream().wait_stream(s)
+        graph=torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph): fn()
+        return graph
+    def forward(self):
+        # The raw masked matrix is constant across all 2000 steps of this batch.
+        h=self.r[0]
+        a=self.a
+        wt=self.W.T
+        for j in range(T):
+            h=torch.addmm(h,self.r[j],wt,alpha=a,beta=1-a)
+            h.add_(self.drive[j],alpha=a)
+            torch.clamp_min(h,0,out=self.r[j+1])
+    def load(self,k,seed=41):
+        x,y,_,_=samples(k,seed)
+        self.x.copy_(torch.from_numpy(x))
+        self.y.copy_(torch.from_numpy(y))
+        self.g.manual_seed(21000000+seed*100000+k)
+    def simulate(self,noisy):
+        m=self.m
+        self.W.copy_(m.w_hh.abs()*self.sign)
+        if noisy:
+            self.x.add_(torch.randn(self.x.shape,device='cuda',generator=self.g),alpha=.01*math.sqrt(2*self.a)).relu_()
+            self.drive.normal_(generator=self.g)
+            self.drive.mul_(.01*math.sqrt(2/self.a))
+        else: self.drive.zero_()
+        self.drive.add_(m.b_hh)
+        self.drive.view(-1,N).addmm_(self.x.view(-1,2),m.w_ih.T)
+        self.forward_graph.replay()
+        rates=self.r[1:].view(-1,N)
+        return (rates@self.v.T).view(T,B)+m.b_ho

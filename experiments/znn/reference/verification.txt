@@ -1,0 +1,17 @@
+dataset checked 1
+dataset checked 2
+step 1 max forward error 8.195638656616211e-08
+w_ih relative gradient discrepancy 9.269107295040158e-07
+w_hh relative gradient discrepancy 2.5950030249077827e-06
+b_hh relative gradient discrepancy 7.283646255018539e-07
+w_ho relative gradient discrepancy 7.500718197661627e-07
+b_ho relative gradient discrepancy 1.1313350967157021e-07
+max absolute Adam parameter discrepancy 9.173527359962463e-08
+step 2 max forward error 8.940696716308594e-08
+w_ih relative gradient discrepancy 7.395142347377259e-07
+w_hh relative gradient discrepancy 2.099985749737243e-06
+b_hh relative gradient discrepancy 6.847877216387133e-07
+w_ho relative gradient discrepancy 9.105601179726364e-07
+b_ho relative gradient discrepancy 4.661882542222884e-07
+max absolute Adam parameter discrepancy 1.2211967259645462e-07
+PASS: full 512 x 2000 forward, fresh noise and BPTT vs PyTorch autograd

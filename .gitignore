@@ -1,0 +1,17 @@
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.env
+.env.*
+*.pt
+*.pth
+*.npz
+*.log
+runs/
+experiments/znn/results/
+experiments/znn/Explore.html
+experiments/znn/Comparison.png
+experiments/znn/SHA256SUMS

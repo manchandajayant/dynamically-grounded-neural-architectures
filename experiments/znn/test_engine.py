@@ -1,5 +1,6 @@
 """Run with python3 -m unittest from experiments/znn."""
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -48,7 +49,7 @@ class RecurrenceTest(unittest.TestCase):
         net.v = m.w_ho
         net.drive = torch.empty(t, b, n)
         net.r = torch.zeros(t + 1, b, n)
-        net.forward_graph = type("Forward", (), {"replay": net.forward})()
+        net.forward_graph = SimpleNamespace(replay=net.forward)
 
     def reference(self):
         import torch
@@ -67,3 +68,27 @@ class RecurrenceTest(unittest.TestCase):
         with torch.no_grad():
             actual = self.net.simulate(noisy=False)
         torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-5)
+
+    def test_bptt_matches_autograd(self):
+        import torch
+
+        expected = self.reference()
+        target = torch.rand_like(expected)
+        (expected - target).square().mean().backward()
+        grads = {name: p.grad for name, p in self.model.named_parameters()}
+        self.model.zero_grad(set_to_none=True)
+
+        net = self.net
+        net.direct = torch.empty_like(net.drive)
+        net.ds = torch.empty_like(net.drive)
+        net.backward_graph = SimpleNamespace(replay=net.reverse)
+        with torch.no_grad():
+            net.backprop(net.simulate(noisy=False) - target)
+
+        for name, param in self.model.named_parameters():
+            with self.subTest(name=name):
+                if name == "b_ih":  # Unused in the upstream forward pass.
+                    self.assertIsNone(grads[name])
+                    self.assertIsNone(param.grad)
+                else:
+                    torch.testing.assert_close(param.grad, grads[name], atol=1e-7, rtol=1e-4)

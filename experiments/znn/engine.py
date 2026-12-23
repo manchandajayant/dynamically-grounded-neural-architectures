@@ -37,12 +37,15 @@ class Engine:
         self.drive=torch.empty(T,B,N,device='cuda')
         self.r=torch.empty(T+1,B,N,device='cuda')
         self.r[0].zero_()
+        self.direct=torch.empty_like(self.drive)
+        self.ds=torch.empty_like(self.drive)
         self.x=torch.empty(T,B,2,device='cuda')
         self.y=torch.empty(T,B,device='cuda')
         self.v=model.w_ho
-        self.drive.zero_(); self.W.zero_()
+        self.drive.zero_(); self.direct.zero_(); self.W.zero_()
         self.g=torch.Generator('cuda')
         self.forward_graph=self.capture(self.forward)
+        self.backward_graph=self.capture(self.reverse)
     def capture(self,fn):
         s=torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
@@ -60,6 +63,13 @@ class Engine:
             h=torch.addmm(h,self.r[j],wt,alpha=a,beta=1-a)
             h.add_(self.drive[j],alpha=a)
             torch.clamp_min(h,0,out=self.r[j+1])
+    def reverse(self):
+        # Full BPTT adjoint through the unrectified Euler state, with r = ReLU(h).
+        dh=self.r[0]
+        for j in reversed(range(T)):
+            q=torch.addmm(self.direct[j],dh,self.W,alpha=self.a)
+            dh=q.mul_(self.r[j+1]>0).add_(dh,alpha=1-self.a)
+            self.ds[j].copy_(dh)
     def load(self,k,seed=41):
         x,y,_,_=samples(k,seed)
         self.x.copy_(torch.from_numpy(x))
@@ -78,3 +88,14 @@ class Engine:
         self.forward_graph.replay()
         rates=self.r[1:].view(-1,N)
         return (rates@self.v.T).view(T,B)+m.b_ho
+    def backprop(self,err):
+        m=self.m
+        dy=(2/err.numel())*err.reshape(-1,1)
+        m.w_ho.grad=dy.T@self.r[1:].view(-1,N)
+        m.b_ho.grad=dy.sum(0)
+        torch.mm(dy,m.w_ho,out=self.direct.view(-1,N))
+        self.backward_graph.replay()
+        ds=self.ds.view(-1,N).mul_(self.a)
+        m.w_hh.grad=(ds.T@self.r[:-1].view(-1,N))*self.sign*m.w_hh.sign()
+        m.b_hh.grad=ds.sum(0)
+        m.w_ih.grad=ds.T@self.x.view(-1,2)

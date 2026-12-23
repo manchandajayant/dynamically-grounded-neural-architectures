@@ -93,6 +93,21 @@ class BeatNetwork(nn.Module):
             )
         if clicks.device != self.wi.device:
             raise ValueError("Model and clicks must be on the same device")
+        if clicks.is_cuda:
+            from .cuda import Oscillators
+
+            states, drives = Oscillators.apply(
+                clicks.contiguous(),
+                self.wi,
+                self.wr * self.mask,
+                self.ui,
+                self.ur * self.mask,
+                self.bias,
+                DRIVE_STEP,
+            )
+            wave = self.read(states).squeeze(-1)
+            return (wave, drives) if return_drive else wave
+
         if not return_drive and not torch.is_grad_enabled():
             # Stream long test sequences without retaining all 192 states.
             return torch.cat(
